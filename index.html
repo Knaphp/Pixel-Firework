@@ -1,0 +1,153 @@
+<!doctype html>
+<html lang="th">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>พลุพิกเซล</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<meta name="claude:search" content="พิมพ์ข้อความภาษาไทยหรืออังกฤษแล้วยิงเป็นพลุพิกเซลเรียงเป็นตัวอักษรบนท้องฟ้ากลางคืน Pixel fireworks text maker, 8-bit style.">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Thai+Looped:wght@500;700&display=swap">
+<style>
+/* layout: full-screen night sky, launcher bar docked at bottom */
+:root{color-scheme:dark;--sky:#090b1f;--sky2:#1d1747;--panel:#12132e;--line:#4a4690;--fg:#f4f1ff;--gold:#ffd23f;--font:"IBM Plex Sans Thai Looped",system-ui,sans-serif}
+html,body{height:100%;margin:0;overflow:hidden;background:var(--sky);color:var(--fg);font-family:var(--font)}
+.app{position:relative;height:100%;display:flex;flex-direction:column;background:linear-gradient(var(--sky) 35%,var(--sky2))}
+.stage{flex:1;min-height:0;position:relative}
+canvas{position:absolute;inset:0;width:100%;height:100%;image-rendering:pixelated;cursor:crosshair}
+form{position:absolute;left:50%;transform:translateX(-50%);bottom:16px;box-sizing:border-box;width:min(640px,calc(100% - 32px - env(safe-area-inset-left,0px) - env(safe-area-inset-right,0px)));display:flex;flex-wrap:wrap;gap:8px;padding:8px;border-radius:28px;background:rgba(255,255,255,.09);border:1px solid rgba(255,255,255,.16);backdrop-filter:blur(16px);-webkit-backdrop-filter:blur(16px);box-shadow:0 12px 40px rgba(0,0,0,.45)}
+input,button{font:500 16px var(--font);border:0;border-radius:999px;color:var(--fg);padding:11px 18px}
+input{flex:999 1 220px;min-width:0;background:rgba(5,6,26,.55)}
+input::placeholder{color:rgba(244,241,255,.55)}
+button{flex:1 0 auto;cursor:pointer;background:rgba(255,255,255,.12);transition:filter .15s,transform .15s}
+button:hover{filter:brightness(1.12)}
+button:active{transform:scale(.96)}
+.go{background:linear-gradient(135deg,#ffd23f,#ff8fab);color:#2a1200;font-weight:700}
+:focus-visible{outline:2px solid var(--fg);outline-offset:2px}
+</style>
+<div class="app">
+  <div class="stage"><canvas id="c" aria-label="ท้องฟ้าพลุ แตะเพื่อจุดพลุ"></canvas></div>
+  <form id="f">
+    <input id="t" maxlength="60" autocomplete="off" placeholder="พิมพ์ข้อความ แล้วกด Enter" aria-label="ข้อความ">
+    <button class="go">จุดพลุ</button>
+    <button type="button" id="s" aria-pressed="false">เสียง: ปิด</button>
+  </form>
+</div>
+<script>
+const c=document.getElementById('c'),x=c.getContext('2d'),input=document.getElementById('t');
+const FONT='"IBM Plex Sans Thai Looped",system-ui,sans-serif';
+const PALETTES=[['#ffd23f','#fff1a8','#ff9f1c'],['#ff4d8d','#ffa3c4','#ffffff'],['#3ef2d0','#b5fff0','#4dabff'],['#b287ff','#e0ccff','#ff7ae0'],['#8cff5a','#e4ff9a','#ffffff'],['#ff5a4d','#ffb347','#ffe66d']];
+let W,H,parts=[],rockets=[],stars=[],city=[],nextIdle=0,pal=0,last=performance.now(),current='สวัสดีปีใหม่ 2027';
+const rnd=(a,b)=>a+Math.random()*(b-a),pick=a=>a[Math.random()*a.length|0];
+
+function resize(){
+  W=c.width=c.clientWidth;H=c.height=c.clientHeight;
+  stars=Array.from({length:Math.round(W*H/7000)},()=>({x:rnd(0,W)|0,y:rnd(0,H*.85)|0,p:rnd(0,7)}));
+  city=[];for(let i=0;i<W;){const w=rnd(24,64)|0,h=rnd(20,Math.min(90,H*.16))|0;
+    const win=[];for(let a=6;a<w-6;a+=10)for(let b=8;b<h-4;b+=12)if(Math.random()<.22)win.push([a,b]);
+    city.push({x:i,w,h,win});i+=w+2}
+  parts=[];
+}
+
+/* audio */
+let ac=null,sound=false;
+document.getElementById('s').onclick=e=>{sound=!sound;if(sound){ac=ac||new AudioContext();ac.resume();boom()}
+  e.target.textContent='เสียง: '+(sound?'เปิด':'ปิด');e.target.setAttribute('aria-pressed',sound)};
+function boom(v=.25){
+  if(!sound||!ac)return;
+  const n=ac.sampleRate*.6,b=ac.createBuffer(1,n,ac.sampleRate),d=b.getChannelData(0);
+  let h=0;for(let i=0;i<n;i++){if(i%14===0)h=Math.random()*2-1;d[i]=h*Math.pow(1-i/n,3)}
+  const s=ac.createBufferSource(),g=ac.createGain(),f=ac.createBiquadFilter();
+  f.type='lowpass';f.frequency.value=1400;g.gain.value=v;s.buffer=b;s.connect(f).connect(g).connect(ac.destination);s.start();
+}
+
+/* text -> pixel targets */
+const PER_LINE=14;
+/* Thai vowels and tone marks above or below take no width, so they are not counted */
+const len=t=>[...t.trim().replace(/[\u0E31\u0E34-\u0E3A\u0E47-\u0E4E]/g,'')].length;
+function wrap(g,text,max){
+  let seg=window.Intl&&Intl.Segmenter?[...new Intl.Segmenter('th',{granularity:'word'}).segment(text)].map(s=>s.segment):text.split(/(\s+)/);
+  seg=seg.flatMap(w=>{if(len(w)<=PER_LINE)return [w];
+    const out=[''];for(const ch of w){if(len(out[out.length-1]+ch)>PER_LINE)out.push(ch);else out[out.length-1]+=ch}return out});
+  const lines=[''];
+  for(const w of seg){const l=lines[lines.length-1];
+    if(l&&w.trim()&&(len(l+w)>PER_LINE||g.measureText(l+w).width>max))lines.push(w);else lines[lines.length-1]=l+w}
+  return lines.map(l=>l.trim()).filter(Boolean);
+}
+function targets(text){
+  const o=document.createElement('canvas'),g=o.getContext('2d',{willReadFrequently:true});
+  let size=Math.min(60,W/9),lines;
+  for(;size>18;size-=2){g.font=`700 ${size}px ${FONT}`;lines=wrap(g,text,W*.9);
+    if(lines.length*size*1.5<H*.7&&lines.every(l=>g.measureText(l).width<=W*.92))break}
+  const cell=Math.max(2,Math.round(size/30)),fs=size/cell,lh=fs*1.5;
+  o.width=Math.ceil(W/cell);o.height=Math.ceil(lines.length*lh+fs*.4);
+  g.font=`700 ${fs}px ${FONT}`;g.textAlign='center';g.textBaseline='middle';g.fillStyle='#fff';
+  lines.forEach((l,i)=>g.fillText(l,o.width/2,fs*.2+lh*(i+.5)));
+  const d=g.getImageData(0,0,o.width,o.height).data,pts=[];
+  const top=Math.max(8,H*.42-o.height*cell/2);
+  for(let y=0;y<o.height;y++)for(let i=0;i<o.width;i++)
+    if(d[(y*o.width+i)*4+3]>110)pts.push({x:i*cell,y:top+y*cell});
+  return {pts,cell,cy:top+o.height*cell/2};
+}
+
+function burst(px,py,colors,n=70){
+  const s=Math.max(3,Math.round(W/260));
+  for(let i=0;i<n;i++){const a=rnd(0,6.283),v=Math.sqrt(Math.random())*rnd(120,230);
+    parts.push({x:px,y:py,vx:Math.cos(a)*v,vy:Math.sin(a)*v,c:pick(colors),s,age:0,life:rnd(.8,1.6)})}
+  boom(n>100?.3:.12);
+}
+function explodeText(job){
+  const {pts,cell}=job.t,colors=job.colors;
+  for(const p of pts)parts.push({text:true,sx:p.x,sy:p.y,tx:p.x,ty:p.y,x:p.x,y:p.y,c:Math.random()<.75?colors[0]:pick(colors),s:Math.max(2,cell-(cell>3?1:0)),age:-rnd(0,.08),hold:rnd(1,1.3),vx:rnd(-25,25),vy:rnd(-20,10),life:rnd(.7,1.2)});
+  burst(job.x,job.y,colors,220);
+}
+function launch(text,px,py){
+  const colors=PALETTES[pal++%PALETTES.length];
+  const job={x:px??W/2+rnd(-W*.12,W*.12),colors};
+  if(text){job.t=targets(text);
+    /* move the whole message to a random spot that keeps it on screen */
+    const xs=job.t.pts.map(p=>p.x),ys=job.t.pts.map(p=>p.y);
+    const l=xs.reduce((m,v)=>Math.min(m,v),W),r=xs.reduce((m,v)=>Math.max(m,v),0);
+    const u=ys.reduce((m,v)=>Math.min(m,v),H),d=ys.reduce((m,v)=>Math.max(m,v),0);
+    const dx=rnd(12-l,Math.max(12-l,W-12-r)),dy=rnd(16-u,Math.max(16-u,H-110-d));
+    for(const p of job.t.pts){p.x+=dx;p.y+=dy}
+    job.x=(l+r)/2+dx;job.y=(u+d)/2+dy;parts=parts.filter(p=>!p.text)}else job.y=py??rnd(H*.12,H*.45);
+  if(text)rockets=rockets.filter(r=>!r.t);
+  job.from=H;job.age=0;job.dur=.65;rockets.push(job);
+}
+
+function frame(now){
+  const dt=Math.min(.04,(now-last)/1000);last=now;
+  x.globalCompositeOperation='destination-out';x.fillStyle='rgba(0,0,0,.4)';x.fillRect(0,0,W,H);
+  x.globalCompositeOperation='source-over';
+  for(const s of stars){x.fillStyle=`rgba(255,255,255,${.25+.25*Math.sin(now/700+s.p)})`;x.fillRect(s.x,s.y,2,2)}
+  rockets=rockets.filter(r=>{
+    r.age+=dt;const k=r.dur?Math.min(1,r.age/r.dur):1;
+    const y=r.from+(r.y-r.from)*(1-(1-k)*(1-k));
+    x.fillStyle='#fff';x.fillRect(r.x-3,y,6,6);x.fillStyle=r.colors[0];x.fillRect(r.x-2+rnd(-3,3),y+10,4,8);
+    if(k<1)return true;
+    r.t?explodeText(r):burst(r.x,r.y,r.colors);return false});
+  parts=parts.filter(p=>{
+    p.age+=dt;if(p.age<0)return true;
+    let alpha=1;
+    if(p.text&&p.age<p.hold){
+      alpha=Math.min(1,p.age/.35);
+      x.fillStyle=Math.random()<.015?'#fff':p.c;
+    }else{
+      const t=p.text?p.age-p.hold:p.age;if(t>p.life)return false;
+      p.vy+=90*dt;p.vx*=1-1.2*dt;p.vy*=1-.8*dt;p.x+=p.vx*dt;p.y+=p.vy*dt;
+      alpha=1-t/p.life;x.fillStyle=p.c;
+      if(alpha<.4&&Math.random()<.4)return true;
+    }
+    x.globalAlpha=alpha;x.fillRect(Math.round(p.x),Math.round(p.y),p.s,p.s);x.globalAlpha=1;
+    return true});
+  for(const b of city){x.fillStyle='#05061a';x.fillRect(b.x,H-b.h,b.w,b.h);
+    x.fillStyle='#c9a43a';for(const [a,y] of b.win)x.fillRect(b.x+a,H-b.h+y,3,4)}
+  if(now>nextIdle){nextIdle=now+rnd(1400,3000);if(parts.length<2500)launch(null,rnd(W*.1,W*.9))}
+  requestAnimationFrame(frame);
+}
+
+document.getElementById('f').onsubmit=e=>{e.preventDefault();current=input.value.trim()||current;launch(current);input.select()};
+c.onpointerdown=e=>{const r=c.getBoundingClientRect();launch(null,e.clientX-r.left,e.clientY-r.top)};
+let rt;addEventListener('resize',()=>{clearTimeout(rt);rt=setTimeout(resize,150)});
+resize();requestAnimationFrame(frame);
+(document.fonts?Promise.race([document.fonts.load('700 40px "IBM Plex Sans Thai Looped"','สวัสดี A'),new Promise(r=>setTimeout(r,2000))]):Promise.resolve()).catch(()=>{}).then(()=>launch(current));
+</script>
